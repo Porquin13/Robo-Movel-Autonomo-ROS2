@@ -41,6 +41,12 @@ Principais componentes:
 - Raspberry Pi 4
 - Arduino Nano 3
 - Driver de motores L298N
+- Bateria 8v
+- PowerBank 3A
+- 2 motores Dc
+- Chassi em filamento PETG
+- Roda boba
+- Sensor RPLIDAR A1
 
 Códigos:
 - **Motor_bridge:** comunicação entre o ROS 2 e o Arduino.
@@ -51,6 +57,8 @@ Ambiente de desenvolvimento
 
 - Sistema operacional: Ubuntu 24.04
 - Middleware: ROS 2 Jazzy Jalisco
+- Ambiente de Simulações: GAZEBO
+- Modelagem: RIVIZ2
 
 Objetivo
 
