@@ -1,10 +1,10 @@
-# Robô Móvel Autônomo com ROS 2
+Robô Móvel Autônomo com ROS 2
 
 Projeto de desenvolvimento de um robô móvel autônomo para ambientes indoor, utilizando ROS 2 e algoritmos de desvio de obstáculos.
 
 O projeto está dividido em duas partes principais: simulação em ambiente virtual e implementação em um robô físico.
 
-##Estrutura do projeto
+Estrutura do projeto
 
 ```text
 Robo-Movel-Autonomo-ROS2/
@@ -23,7 +23,7 @@ Robo-Movel-Autonomo-ROS2/
 │
 └── README.md
 ```
-##Simulação
+Simulação
 
 A pasta `simulacao/` contém os pacotes utilizados no desenvolvimento e nos testes do robô em ambiente virtual.
 
@@ -33,7 +33,7 @@ Tecnologias e ferramentas:
 - RViz2
 - Python e C++
 
-##Ambiente Real
+Ambiente Real
 
 A pasta `ambiente_real/` contém os códigos utilizados na implementação do robô físico.
 
@@ -47,12 +47,12 @@ Códigos:
 - **Obstacle Avoidance:** lógica de desvio de obstáculos.
 - **Arduino:** controle dos motores do robô.
 
-##Ambiente de desenvolvimento
+Ambiente de desenvolvimento
 
 - Sistema operacional: Ubuntu 24.04
 - Middleware: ROS 2 Jazzy Jalisco
 
-##Objetivo
+Objetivo
 
 Desenvolver e testar um robô móvel capaz de se locomover autonomamente em ambientes internos, utilizando sensores, processamento de dados e algoritmos de desvio de obstáculos.
 
