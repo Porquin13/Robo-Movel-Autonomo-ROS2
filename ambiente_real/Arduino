@@ -1,0 +1,66 @@
+/ ─────────────────────────────────────────
+// Pinos da ponte H L298N
+// ─────────────────────────────────────────
+const int IN1 = 2; // Motor esquerdo - frente
+const int IN2 = 3; // Motor esquerdo - trás
+const int IN3 = 4; // Motor direito  - frente
+const int IN4 = 5; // Motor direito  - trás
+
+const unsigned long TIMEOUT_MS = 1000;
+unsigned long lastCommandTime = 0;
+
+void setup() {
+  Serial.begin(9600);
+  pinMode(IN1, OUTPUT);
+  pinMode(IN2, OUTPUT);
+  pinMode(IN3, OUTPUT);
+  pinMode(IN4, OUTPUT);
+  pararMotores();
+  Serial.println("Arduino pronto");
+}
+
+void loop() {
+  if (millis() - lastCommandTime > TIMEOUT_MS) {
+    pararMotores();
+  }
+
+  if (Serial.available()) {
+    String comando = Serial.readStringUntil('\n');
+    comando.trim();
+
+    int separador = comando.indexOf(',');
+    if (separador > 0) {
+      int esq = comando.substring(0, separador).toInt();
+      int dir = comando.substring(separador + 1).toInt();
+
+      bool ehGiro = (esq == 0 && dir != 0) || (dir == 0 && esq != 0);
+
+      if (ehGiro) {
+        controlarMotores(esq, dir);
+        delay(800);
+        pararMotores();
+      } else {
+        controlarMotores(esq, dir);
+      }
+
+      lastCommandTime = millis();
+    }
+  }
+}
+
+void controlarMotores(int esq, int dir) {
+  if (esq > 0)      { digitalWrite(IN1, HIGH); digitalWrite(IN2, LOW);  }
+  else if (esq < 0) { digitalWrite(IN1, LOW);  digitalWrite(IN2, HIGH); }
+  else              { digitalWrite(IN1, LOW);  digitalWrite(IN2, LOW);  }
+
+  if (dir > 0)      { digitalWrite(IN3, HIGH); digitalWrite(IN4, LOW);  }
+  else if (dir < 0) { digitalWrite(IN3, LOW);  digitalWrite(IN4, HIGH); }
+  else              { digitalWrite(IN3, LOW);  digitalWrite(IN4, LOW);  }
+}
+
+void pararMotores() {
+  digitalWrite(IN1, LOW);
+  digitalWrite(IN2, LOW);
+  digitalWrite(IN3, LOW);
+  digitalWrite(IN4, LOW);
+}

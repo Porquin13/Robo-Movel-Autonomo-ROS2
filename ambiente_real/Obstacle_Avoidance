@@ -1,0 +1,237 @@
+import math
+import rclpy
+from rclpy.node import Node
+from sensor_msgs.msg import LaserScan
+from geometry_msgs.msg import Twist
+
+# --- CONFIGURAÇÕES DE DISTÂNCIA ---
+SAFE_DISTANCE = 0.55       
+DIST_GIRO_SEGURA = 0.35    
+DIST_MINIMA_TRAS = 0.25    
+
+# --- DIMENSÕES DA "CAIXA" DO ROBÔ ---
+# Ajuste esses valores de acordo com o tamanho real do seu robô
+RAIO_LATERAL = 0.25  # Metade da largura total do robô + folga (Ex: 0.25 = um "corredor" imaginário de 50cm de largura)
+RAIO_FRONTAL = 0.25  # Metade do comprimento total do robô
+
+PULSO_GIRO_S = 0.1
+
+MIN_TENTATIVAS = 5
+MAX_TENTATIVAS = 30
+MAX_TENTATIVAS_RECUO = 20
+
+# --- ESTADOS ---
+ANDANDO = "ANDANDO"
+FREANDO = "FREANDO"
+PAUSA_POS_FREIO = "PAUSA_POS_FREIO"  # Pausa para ver se precisa dar ré
+RECUANDO = "RECUANDO"
+PAUSA_PRE_GIRO = "PAUSA_PRE_GIRO"    # Pausa para escolher o melhor lado
+GIRANDO = "GIRANDO"
+PAUSA_POS_GIRO = "PAUSA_POS_GIRO"    # Pausa para confirmar que o caminho tá limpo
+
+class ObstacleAvoidance(Node):
+    def __init__(self):
+        super().__init__("obstacle_avoidance")
+
+        self.subscription = self.create_subscription(
+            LaserScan,
+            "/scan",
+            self.scan_callback,
+            10
+        )
+
+        self.publisher = self.create_publisher(
+            Twist,
+            "/cmd_vel",
+            10
+        )
+
+        self.min_frente = float("inf")
+        self.min_esquerda = float("inf")
+        self.min_direita = float("inf")
+        self.min_tras = float("inf")
+
+        self.estado = ANDANDO
+        self.direcao_giro = 0
+        self.contador_pulsos = 0  # Cronômetro baseado nos ciclos do timer
+
+        self.timer = self.create_timer(
+            PULSO_GIRO_S,
+            self.controle_callback
+        )
+
+        self.get_logger().info("Obstacle Avoidance: Modo Cartesiano (Passagem por Portas) ativado.")
+
+    def publicar(self, linear, angular):
+        twist = Twist()
+        twist.linear.x = float(linear)
+        twist.angular.z = float(angular)
+        self.publisher.publish(twist)
+
+    def scan_callback(self, msg):
+        frente = []
+        esquerda = []
+        direita = []
+        tras = []
+
+        for i, dist in enumerate(msg.ranges):
+            # Filtra leituras inválidas ou muito próximas (ruído do sensor)
+            if math.isinf(dist) or math.isnan(dist) or dist < 0.05:
+                continue
+
+            # Obtém o ângulo em radianos para este ponto
+            ang_rad = msg.angle_min + i * msg.angle_increment
+
+            # Converte de polar (distância, ângulo) para plano cartesiano (X, Y)
+            # x positivo = frente, x negativo = trás
+            # y positivo = esquerda, y negativo = direita
+            x = dist * math.cos(ang_rad)
+            y = dist * math.sin(ang_rad)
+
+            # 1. Verifica o "Corredor" Frontal
+            if abs(y) <= RAIO_LATERAL and x > 0:
+                frente.append(x)
+
+            # 2. Verifica o "Corredor" Traseiro
+            elif abs(y) <= RAIO_LATERAL and x < 0:
+                tras.append(abs(x))
+
+            # 3. Verifica as Laterais Esquerda (apenas ao lado do corpo do robô)
+            elif abs(x) <= RAIO_FRONTAL and y > 0:
+                esquerda.append(y)
+
+            # 4. Verifica as Laterais Direita (apenas ao lado do corpo do robô)
+            elif abs(x) <= RAIO_FRONTAL and y < 0:
+                direita.append(abs(y))
+
+        # Atualiza as distâncias com a menor distância encontrada em cada quadrante cartesiano
+        self.min_frente = min(frente) if frente else float("inf")
+        self.min_esquerda = min(esquerda) if esquerda else float("inf")
+        self.min_direita = min(direita) if direita else float("inf")
+        self.min_tras = min(tras) if tras else float("inf")
+
+    def controle_callback(self):
+        # ---------------------------------------------------------
+        # 1. ANDANDO
+        # ---------------------------------------------------------
+        if self.estado == ANDANDO:
+            if self.min_frente < SAFE_DISTANCE:
+                self.get_logger().info("Obstáculo detectado! Freando...")
+                self.estado = FREANDO
+                self.contador_pulsos = 0  
+            else:
+                self.publicar(0.2, 0)
+
+        # ---------------------------------------------------------
+        # 2. FREANDO (Matando a inércia - 0.3 segundos)
+        # ---------------------------------------------------------
+        elif self.estado == FREANDO:
+            if self.contador_pulsos < 3: 
+                self.publicar(-0.2, 0)
+                self.contador_pulsos += 1
+            else:
+                self.publicar(0, 0)
+                self.estado = PAUSA_POS_FREIO
+                self.contador_pulsos = 0
+                self.get_logger().info("Parado. Escaneando distância frontal...")
+
+        # ---------------------------------------------------------
+        # 3. PAUSA PÓS-FREIO (Imóvel por 1 segundo)
+        # ---------------------------------------------------------
+        elif self.estado == PAUSA_POS_FREIO:
+            if self.contador_pulsos < 10: 
+                self.publicar(0, 0)
+                self.contador_pulsos += 1
+            else:
+                # Com o robô 100% estabilizado, mede se precisa dar ré
+                if self.min_frente < DIST_GIRO_SEGURA:
+                    self.estado = RECUANDO
+                    self.get_logger().info(f"Muito perto ({self.min_frente:.2f}m). Recuando...")
+                else:
+                    self.estado = PAUSA_PRE_GIRO
+                    self.get_logger().info(f"Distância boa ({self.min_frente:.2f}m). Pulando a ré.")
+                
+                self.contador_pulsos = 0
+
+        # ---------------------------------------------------------
+        # 4. RECUANDO (Ajustando a distância)
+        # ---------------------------------------------------------
+        elif self.estado == RECUANDO:
+            pode_dar_re = self.min_tras > DIST_MINIMA_TRAS
+            
+            if self.min_frente < DIST_GIRO_SEGURA and self.contador_pulsos < MAX_TENTATIVAS_RECUO and pode_dar_re:
+                self.publicar(-0.2, 0)
+                self.contador_pulsos += 1
+            else:
+                self.publicar(0, 0)
+                if not pode_dar_re:
+                    self.get_logger().warn("Traseira bloqueada! Parando a ré.")
+                
+                self.estado = PAUSA_PRE_GIRO
+                self.contador_pulsos = 0
+                self.get_logger().info("Posição ajustada. Analisando melhor rota...")
+
+        # ---------------------------------------------------------
+        # 5. PAUSA PRÉ-GIRO (Imóvel por 1 segundo lendo as laterais)
+        # ---------------------------------------------------------
+        elif self.estado == PAUSA_PRE_GIRO:
+            if self.contador_pulsos < 10:
+                self.publicar(0, 0)
+                self.contador_pulsos += 1
+            else:
+                # Decide o lado com os dados mais frescos possíveis
+                if self.min_esquerda > self.min_direita:
+                    self.direcao_giro = 1
+                    self.get_logger().info(f"Caminho ESQUERDO mais livre ({self.min_esquerda:.2f}m). Girando...")
+                else:
+                    self.direcao_giro = -1
+                    self.get_logger().info(f"Caminho DIREITO mais livre ({self.min_direita:.2f}m). Girando...")
+
+                self.estado = GIRANDO
+                self.contador_pulsos = 0
+
+        # ---------------------------------------------------------
+        # 6. GIRANDO
+        # ---------------------------------------------------------
+        elif self.estado == GIRANDO:
+            ainda_bloqueado = self.min_frente < SAFE_DISTANCE
+            abaixo_minimo = self.contador_pulsos < MIN_TENTATIVAS
+            abaixo_maximo = self.contador_pulsos < MAX_TENTATIVAS
+
+            if abaixo_maximo and (ainda_bloqueado or abaixo_minimo):
+                self.publicar(0, self.direcao_giro)
+                self.contador_pulsos += 1
+            else:
+                self.publicar(0, 0)
+                
+                if self.contador_pulsos >= MAX_TENTATIVAS:
+                    self.get_logger().warn("Giro demorou muito. Forçando parada.")
+                
+                self.estado = PAUSA_POS_GIRO
+                self.contador_pulsos = 0
+                self.get_logger().info("Giro concluído. Verificando caminho...")
+
+        # ---------------------------------------------------------
+        # 7. PAUSA PÓS-GIRO (Imóvel por 0.5 segundos)
+        # ---------------------------------------------------------
+        elif self.estado == PAUSA_POS_GIRO:
+            if self.contador_pulsos < 5:
+                self.publicar(0, 0)
+                self.contador_pulsos += 1
+            else:
+                self.estado = ANDANDO
+                self.contador_pulsos = 0
+                self.get_logger().info("Caminho limpo. Acelerando!")
+
+def main(args=None):
+    rclpy.init(args=args)
+    node = ObstacleAvoidance()
+    try:
+        rclpy.spin(node)
+    except KeyboardInterrupt:
+        pass
+    node.destroy_node()
+    rclpy.shutdown()
+
+if __name__ == "__main__":
+    main()
